@@ -10,9 +10,13 @@ const {
     sendOrderStatusUpdateEmailServ,
 } = require("./orderEmail.service");
 
+// const {
+//     createUroPayOrder,
+// } = require("./uropay.service");
+
 const {
-    createUroPayOrder,
-} = require("./uropay.service");
+    createIndosPayPayment,
+} = require("./indospay.service");
 
 const {
     generateOrderNumber,
@@ -202,7 +206,15 @@ const createOrder = async ({
         subtotal = Number(subtotal.toFixed(2));
 
         const shippingAmount = 0;
-        const discountAmount = 0;
+
+        // 15% discount only on online payments.
+        const discountPercentage = paymentMethod === "ONLINE" ? 15 : 0;
+
+        // Calculate discount and round to the nearest rupee.
+        // This also helps meet IndosPay Instant Auto-Match requirements.
+        const discountAmount = Math.round(
+            subtotal * (discountPercentage / 100)
+        );
 
         const totalAmount = Number(
             (
@@ -224,7 +236,7 @@ const createOrder = async ({
             totalAmount,
             paymentMethod,
             paymentProvider:
-                paymentMethod === "ONLINE" ? "UROPAY" : "COD",
+                paymentMethod === "ONLINE" ? "INDOSPAY" : "COD",
             paymentStatus: "PENDING",
             orderStatus:
                 paymentMethod === "COD" ? "CONFIRMED" : "PENDING",
@@ -240,37 +252,51 @@ const createOrder = async ({
             return createdOrder;
         }
 
-        // 4. ONLINE: create exactly one UroPai payment session.
+
+        // 4. ONLINE: create exactly one IndosPay payment session.
         let providerOrder;
 
         try {
-            providerOrder = await createUroPayOrder({
-                tenantOrderRef: createdOrder.orderNumber,
+            providerOrder = await createIndosPayPayment({
                 amount: createdOrder.totalAmount,
+
+                customerName:
+                    createdOrder.shippingAddress?.name ||
+                    user.name ||
+                    "Customer",
+
                 customerEmail: user.email,
-                customerPhone: createdOrder.shippingAddress.phone,
-                returnUrl: process.env.UROPAY_RETURN_URL,
-                webhookUrl: process.env.UROPAY_WEBHOOK_URL,
+
+                // Use MongoDB order ID for webhook reconciliation.
+                orderId: createdOrder._id.toString(),
+
+                metadata: {
+                    order_number: createdOrder.orderNumber,
+                },
             });
 
             providerOrderCreated = true;
         } catch (paymentError) {
             const status =
-                paymentError.response?.status ??
-                paymentError.statusCode;
+                paymentError.statusCode ||
+                paymentError.response?.status;
 
-            console.error("UroPai payment initialization error:", {
+            console.error("IndosPay payment initialization error:", {
                 message: paymentError.message,
                 status,
-                response: paymentError.response?.data,
+                response:
+                    paymentError.providerResponse ||
+                    paymentError.response?.data,
                 code: paymentError.code,
                 orderReference: createdOrder.orderNumber,
             });
 
             /*
              * Network failures, timeouts and provider 5xx responses
-             * may leave the provider order created but its response lost.
-             * Preserve stock and cart until the outcome is reconciled.
+             * may mean that the deal was created but the response
+             * was not received.
+             *
+             * Preserve stock and cart until reconciliation.
              */
             providerOutcomeUnknown =
                 !status ||
@@ -279,7 +305,7 @@ const createOrder = async ({
 
             if (providerOutcomeUnknown) {
                 const error = new Error(
-                    `Payment initialization could not be confirmed. ` +
+                    `IndosPay payment initialization could not be confirmed. ` +
                     `Do not place another order yet. Contact support ` +
                     `with order reference ${createdOrder.orderNumber}.`
                 );
@@ -293,52 +319,88 @@ const createOrder = async ({
             createdOrder.paymentStatus = "FAILED";
             createdOrder.orderStatus = "CANCELLED";
             createdOrder.cancelledAt = new Date();
-            await createdOrder.save();
 
+            await createdOrder.save();
             await restoreReservedStock();
 
             const error = new Error(
                 "Unable to start online payment. Your order was cancelled. Please try again."
             );
+
             error.statusCode = 502;
             error.cause = paymentError;
             throw error;
         }
 
-        // 5. Validate the minimum required provider response fields.
+        // 5. Validate IndosPay response.
         if (
-            !providerOrder?.id ||
-            !providerOrder?.openUrl ||
-            !providerOrder?.tenantOrderRef
+            !providerOrder?.success ||
+            !providerOrder?.deal_id ||
+            !providerOrder?.payment_url
         ) {
             /*
-             * The provider may have created a session despite returning
-             * an incomplete response. Preserve stock and cart for review.
+             * A payment deal might already exist.
+             * Preserve stock and cart for reconciliation.
              */
             providerOutcomeUnknown = true;
 
             const error = new Error(
-                `UroPai returned incomplete payment-session details. ` +
+                `IndosPay returned incomplete payment details. ` +
                 `Contact support with order reference ${createdOrder.orderNumber}.`
             );
+
             error.statusCode = 502;
             throw error;
         }
 
-        // 6. Persist provider details before clearing the cart.
-        createdOrder.paymentProvider = "UROPAY";
-        createdOrder.paymentOrderId = providerOrder.id;
-        createdOrder.paymentOrderRef = providerOrder.tenantOrderRef;
-        createdOrder.paymentCheckoutUrl = providerOrder.openUrl;
+        // 6. Validate payment URL.
+        let checkoutUrl;
+
+        try {
+            checkoutUrl = new URL(providerOrder.payment_url);
+        } catch {
+            providerOutcomeUnknown = true;
+
+            const error = new Error(
+                "IndosPay returned an invalid payment URL."
+            );
+
+            error.statusCode = 502;
+            throw error;
+        }
+
+        if (checkoutUrl.protocol !== "https:") {
+            providerOutcomeUnknown = true;
+
+            const error = new Error(
+                "IndosPay returned an insecure payment URL."
+            );
+
+            error.statusCode = 502;
+            throw error;
+        }
+
+        // 7. Persist IndosPay details before clearing the cart.
+        createdOrder.paymentProvider = "INDOSPAY";
+
+        // IndosPay deal ID is used for status checks and webhooks.
+        createdOrder.paymentOrderId = providerOrder.deal_id;
+
+        // Keep our own order reference for internal tracking.
+        createdOrder.paymentOrderRef = createdOrder.orderNumber;
+
+        createdOrder.paymentCheckoutUrl = checkoutUrl.href;
+
         createdOrder.paymentStatus = "PENDING";
         createdOrder.orderStatus = "PENDING";
 
         await createdOrder.save();
 
-        // 7. Clear the cart after the payment session has been saved.
+        // 8. Clear cart only after payment session is saved.
         await clearCart();
 
         return createdOrder;
+
     } catch (error) {
         /*
          * Restore stock only when no provider session was created and

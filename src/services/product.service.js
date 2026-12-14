@@ -61,6 +61,23 @@ const deleteUploadedFiles = async (
     }
 };
 
+const validateWholeNumberPrice = (value, fieldName) => {
+    if (
+        value !== undefined &&
+        value !== null &&
+        (!Number.isFinite(Number(value)) ||
+            !Number.isInteger(Number(value)) ||
+            Number(value) < 0)
+    ) {
+        const error = new Error(
+            `${fieldName} must be a whole number. Decimal values are not allowed.`
+        );
+
+        error.statusCode = 400;
+        throw error;
+    }
+};
+
 /*
  * Prepare all product image fields for frontend.
  *
@@ -133,6 +150,14 @@ const generateUniqueSlug = async (name) => {
  * Create product
  */
 const createProduct = async (productData) => {
+
+    /*
+ * Validate pricing.
+ * Decimal prices are not allowed.
+ */
+    validateWholeNumberPrice(productData.price, "Selling price");
+    validateWholeNumberPrice(productData.compareAtPrice, "Compare-at price");
+    validateWholeNumberPrice(productData.deliveryCharge, "Delivery charge");
     /*
      * Check SKU first.
      */
@@ -361,7 +386,7 @@ const getProductsFrontend = async ({
     maxPrice,
     isActive,
 }) => {
-    const filter = {isActive: true};
+    const filter = { isActive: true };
 
     /*
      * Search
@@ -600,6 +625,14 @@ const updateProduct = async (
             throw error;
         }
     }
+
+    /*
+ * Validate pricing.
+ * Decimal prices are not allowed.
+ */
+    validateWholeNumberPrice(updateData.price, "Selling price");
+    validateWholeNumberPrice(updateData.compareAtPrice, "Compare-at price");
+    validateWholeNumberPrice(updateData.deliveryCharge, "Delivery charge");
 
     /*
      * Check SKU uniqueness

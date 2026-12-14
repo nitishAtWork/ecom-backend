@@ -7,6 +7,11 @@ const objectIdSchema = z
         "Invalid product ID."
     );
 
+const integerPriceSchema = z.coerce
+    .number()
+    .int("Price must be a whole number. Decimal values are not allowed.")
+    .nonnegative("Price cannot be negative.");
+
 const slugSchema = z
     .string()
     .trim()
@@ -91,11 +96,7 @@ const createProductSchema = z.strictObject({
             .optional()
             .default(""),
 
-        price: z.coerce
-            .number()
-            .nonnegative(
-                "Price cannot be negative."
-            ),
+        price: integerPriceSchema,
 
         compareAtPrice: z.preprocess(
             (value) => {
@@ -108,10 +109,7 @@ const createProductSchema = z.strictObject({
 
                 return value;
             },
-            z.coerce
-                .number()
-                .nonnegative()
-                .nullable()
+            integerPriceSchema.nullable()
         ),
 
         stock: z.coerce
@@ -128,13 +126,7 @@ const createProductSchema = z.strictObject({
             .max(500)
             .optional(),
 
-        deliveryCharge: z.coerce
-            .number()
-            .nonnegative(
-                "Delivery charge cannot be negative."
-            )
-            .optional(),
-
+        deliveryCharge: integerPriceSchema.optional(),
         sku: z
             .string()
             .trim()
@@ -279,12 +271,7 @@ const updateProductSchema = z.strictObject({
                 .max(500)
                 .optional(),
 
-            price: z.coerce
-                .number()
-                .nonnegative(
-                    "Price cannot be negative."
-                )
-                .optional(),
+            price: integerPriceSchema.optional(),
 
             compareAtPrice: z.preprocess(
                 (value) => {
@@ -297,10 +284,7 @@ const updateProductSchema = z.strictObject({
 
                     return value;
                 },
-                z.coerce
-                    .number()
-                    .nonnegative()
-                    .nullable()
+                integerPriceSchema.nullable()
             ).optional(),
 
             stock: z.coerce
@@ -317,12 +301,7 @@ const updateProductSchema = z.strictObject({
                 .max(500)
                 .optional(),
 
-            deliveryCharge: z.coerce
-                .number()
-                .nonnegative(
-                    "Delivery charge cannot be negative."
-                )
-                .optional(),
+            deliveryCharge: integerPriceSchema.optional(),
 
             sku: z
                 .string()
@@ -462,15 +441,9 @@ const listProductsSchema =
                 ])
                 .optional(),
 
-            minPrice: z.coerce
-                .number()
-                .nonnegative()
-                .optional(),
+            minPrice: integerPriceSchema.optional(),
 
-            maxPrice: z.coerce
-                .number()
-                .nonnegative()
-                .optional(),
+            maxPrice: integerPriceSchema.optional(),
         }),
     });
 

@@ -11,6 +11,8 @@ const keywordRoutes = require("./routes/keyword.routes");
 const cartRoutes = require("./routes/cart.routes");
 const orderRoutes = require("./routes/order.routes");
 const paymentRoutes = require("./routes/payment.routes");
+const indospayRoutes = require("./routes/indospay.routes");
+const indospayWebhookRoutes = require("./routes/indospayWebhook.routes");
 const websiteRoutes = require("./routes/website.routes");
 const reviewRoutes = require("./routes/review.routes");
 const dashboardRoutes = require("./routes/dashboard.routes");
@@ -26,6 +28,18 @@ const pageRoutes = require("./routes/page.routes");
 const errorMiddleware = require("./middleware/error.middleware");
 
 const app = express();
+
+/*
+|--------------------------------------------------------------------------
+| IndosPay webhook
+|--------------------------------------------------------------------------
+| Must be mounted before express.json() to preserve raw request body.
+*/
+
+app.use(
+    "/api/payments/indospay/webhook",
+    indospayWebhookRoutes
+);
 
 /*
  * Trust the reverse proxy in production.
@@ -88,6 +102,21 @@ app.use(
  * Capture the original request bytes for UroPai webhook
  * signature verification before JSON parsing changes the body.
  */
+// app.use(
+//     express.json({
+//         limit: "1mb",
+//         verify: (req, res, buffer) => {
+//             if (
+//                 req.originalUrl.startsWith(
+//                     "/api/payments/uropay/webhook"
+//                 )
+//             ) {
+//                 req.rawBody = Buffer.from(buffer);
+//             }
+//         },
+//     })
+// );
+
 app.use(
     express.json({
         limit: "1mb",
@@ -179,6 +208,12 @@ app.use(
 app.use(
     "/api/payments",
     paymentRoutes
+);
+
+// IndosPay payment status
+app.use(
+    "/api/payments/indospay",
+    indospayRoutes
 );
 
 // review routes
